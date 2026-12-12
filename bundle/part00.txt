@@ -1,0 +1,1280 @@
+<<<FILE .gitignore>>>
+node_modules/
+.env
+.env.local
+.env*.local
+.next/
+*.log
+.DS_Store
+<<<END>>>
+<<<FILE README.md>>>
+# Naheed: Fashion E-commerce for Bangladesh
+
+A full-stack online fashion store built for the Bangladeshi market. Customers browse and filter products, add them to a cart and check out with **bKash, Nagad or Cash on Delivery**, as a guest or with an account. Admins manage products (with image uploads to Cloudinary), move orders through their status pipeline and see sales on a dashboard. Customers get order emails at each step.
+
+| Part | Stack | Folder |
+|---|---|---|
+| Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS, React Context | [`frontend/`](frontend) |
+| Backend | Node.js, Express, MongoDB Atlas (Mongoose), JWT, Cloudinary, Resend | [`backend/`](backend) |
+
+## Features
+
+**Shop**
+- Home page with hero, category grid, promo banner and trending products
+- Shop page with search, category/price filters, sorting and pagination (server-rendered for SEO)
+- Product pages with image gallery, size and colour variants, live stock, reviews and similar products
+- Cart drawer and cart page, wishlist, sitemap generation
+
+**Checkout and orders**
+- Guest checkout or logged-in checkout with saved details
+- Payment methods: **bKash**, **Nagad** (customer sends money and enters the transaction ID) and **Cash on Delivery**
+- Delivery charge by order value (free over ৳1,500)
+- Order history, order tracking and cancellation while the order is still pending
+
+**Admin**
+- Dashboard with revenue, order graph (7, 30 or 90 days) and top products
+- Product create, edit and delete with up to 5 images per product (auto-converted to WebP on Cloudinary)
+- Order status pipeline (pending → confirmed → shipped → delivered) with courier name and tracking ID
+- User list with activate/deactivate
+
+## Security notes
+
+- **Prices are never trusted from the browser.** The server looks up every product's price in the database, checks stock and recalculates the total itself.
+- Quantities are validated (whole numbers from 1 to 20), so a tampered request can't create a negative total.
+- Users can only view or cancel their own orders. Admin routes are protected by role.
+- Passwords are hashed with bcrypt, auth uses JWT and the API is rate-limited.
+- All keys live in `.env` files that are git-ignored. See `backend/.env.example` and `frontend/.env.local.example`.
+
+## How payments work today
+
+bKash and Nagad payments are **manual**, which is how many small Bangladeshi shops run: the customer sends money to the shop's number and enters the transaction ID at checkout, and the admin checks it before confirming the order. The order model already has fields for SSLCommerz payments and Steadfast/Pathao tracking IDs, ready for the API integrations below.
+
+## Roadmap
+
+- bKash Tokenized Checkout API so payments confirm automatically
+- SSLCommerz for card payments
+- Steadfast / Pathao courier APIs to create parcels and sync tracking automatically
+- Admin action to mark mobile-banking payments as verified
+- Restore stock when an order is cancelled
+
+## Run it locally
+
+You need **Node.js 18+**, a free **MongoDB Atlas** cluster, and (for images and emails) free **Cloudinary** and **Resend** accounts.
+
+```bash
+git clone https://github.com/NHNahid7/Naheed.git
+cd Naheed
+
+# 1. Backend: http://localhost:5000
+cd backend
+npm install
+cp .env.example .env        # fill in your MongoDB URI, JWT secret, Cloudinary and Resend keys
+npm run dev
+
+# 2. Frontend: http://localhost:3000 (in a second terminal)
+cd frontend
+npm install
+cp .env.local.example .env.local
+npm run dev
+```
+
+The full API reference is in [`backend/README.md`](backend/README.md), and the frontend structure is in [`frontend/README.md`](frontend/README.md).
+
+## Deployment
+
+The frontend is set up for **Vercel** and the backend for **Render**, both on free tiers. Set the same environment variables there that you put in your local `.env` files.
+<<<END>>>
+<<<FILE backend/.env.example>>>
+# ── Server ──────────────────────────────────────────────
+PORT=5000
+NODE_ENV=development
+
+# ── MongoDB Atlas ────────────────────────────────────────
+MONGO_URI=mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/naheed?retryWrites=true&w=majority
+
+# ── JWT ──────────────────────────────────────────────────
+JWT_SECRET=your_super_secret_jwt_key_change_this_in_production
+JWT_EXPIRES_IN=7d
+
+# ── Cloudinary (Product Images) ──────────────────────────
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+
+# ── Resend (Order Emails) ────────────────────────────────
+RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxx
+EMAIL_FROM=orders@naheed.com.bd
+
+# ── Client URL (Next.js frontend) ────────────────────────
+CLIENT_URL=http://localhost:3000
+<<<END>>>
+<<<FILE backend/.gitignore>>>
+node_modules/
+.env
+*.log
+<<<END>>>
+<<<FILE backend/README.md>>>
+# Naheed Fashion Store — Backend API
+
+**Stack:** Node.js · Express · MongoDB Atlas · Cloudinary · Resend  
+**Host:** Render.com (free tier)
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/NHNahid7/Naheed.git
+cd Naheed/backend
+npm install
+cp .env.example .env     # fill in your keys
+npm run dev              # starts with nodemon
+```
+
+---
+
+## API Reference
+
+### Auth
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/auth/register` | Register new user |
+| POST | `/api/auth/login` | Login → returns JWT |
+| GET | `/api/auth/me` | Get logged-in user (protected) |
+
+### Products
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/products` | List products (filter/search/sort/page) |
+| GET | `/api/products/:slug` | Product detail + similar products |
+| POST | `/api/products` | Create product — **admin** (multipart/form-data) |
+| PATCH | `/api/products/:id` | Update product — **admin** |
+| DELETE | `/api/products/:id` | Delete product + Cloudinary images — **admin** |
+| POST | `/api/products/:id/reviews` | Add review — **user** |
+
+**Query params for GET /api/products:**
+- `search` — full-text (Atlas Search)
+- `category` — Women / Men / Kids / Ethnic / Accessories
+- `minPrice`, `maxPrice`
+- `inStock=true`
+- `sort` — `-createdAt` / `price` / `-price` / `-totalSold`
+- `page`, `limit`
+
+### Orders
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/orders` | Place order (guest or user) |
+| GET | `/api/orders/my` | My order history — **user** |
+| GET | `/api/orders/:id` | Order detail |
+| PATCH | `/api/orders/:id/cancel` | Cancel order — **user** |
+| PATCH | `/api/orders/:id/status` | Update status — **admin** |
+
+### Users
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| PATCH | `/api/users/profile` | Update name/phone/address — **user** |
+| POST | `/api/users/wishlist/:productId` | Toggle wishlist — **user** |
+| GET | `/api/users/wishlist` | Get wishlist — **user** |
+
+### Admin
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/admin/dashboard?range=7\|30\|90` | Revenue, graph, top products |
+| GET | `/api/admin/orders?status=pending` | All orders with filters |
+| GET | `/api/admin/users` | All users |
+| PATCH | `/api/admin/users/:id/toggle` | Activate/deactivate user |
+
+---
+
+## Auth — sending the token
+
+```http
+Authorization: Bearer <your_jwt_token>
+```
+
+---
+
+## MongoDB Atlas Search Setup
+
+In Atlas UI → Search Indexes → Create Index:
+- **Index name:** `product_search`
+- **Collection:** `products`
+- Fields: `name` (text), `description` (text), `tags` (text)
+
+---
+
+## Folder Structure
+
+```
+naheed-backend/
+├── server.js               ← Entry point
+├── config/
+│   ├── cloudinary.js       ← Cloudinary + Multer setup
+│   └── db.js
+├── models/
+│   ├── User.model.js       ← bcrypt, addresses, wishlist
+│   ├── Product.model.js    ← variants, reviews, tags, slug
+│   └── Order.model.js      ← full lifecycle, auto Order ID
+├── controllers/
+│   ├── auth.controller.js
+│   ├── product.controller.js
+│   ├── order.controller.js
+│   └── admin.controller.js ← aggregation pipelines
+├── routes/
+│   ├── auth.routes.js
+│   ├── product.routes.js
+│   ├── order.routes.js
+│   ├── user.routes.js
+│   └── admin.routes.js
+├── middleware/
+│   └── auth.middleware.js  ← protect + adminOnly
+└── utils/
+    ├── jwt.js              ← sign + send token
+    └── email.js            ← Resend order emails
+```
+
+---
+
+## Deploy on Render.com
+
+1. Push code to GitHub
+2. Render → New Web Service → connect repo
+3. Build command: `npm install`
+4. Start command: `npm start`
+5. Add all `.env` variables in Render's Environment tab
+
+<<<END>>>
+<<<FILE backend/config/cloudinary.js>>>
+const cloudinary = require("cloudinary").v2;
+const { CloudinaryStorage } = require("multer-storage-cloudinary");
+const multer = require("multer");
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key:    process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
+// Storage for product images — auto WebP + resize to 800px
+const productStorage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: "naheed/products",
+    format: async () => "webp",
+    transformation: [{ width: 800, height: 1066, crop: "fill", quality: "auto" }],
+  },
+});
+
+const uploadProduct = multer({
+  storage: productStorage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max
+  fileFilter: (req, file, cb) => {
+    if (!file.mimetype.startsWith("image/")) {
+      return cb(new Error("Only image files are allowed"), false);
+    }
+    cb(null, true);
+  },
+});
+
+module.exports = { cloudinary, uploadProduct };
+<<<END>>>
+<<<FILE backend/config/db.js>>>
+const mongoose = require("mongoose");
+
+const connectDB = async () => {
+  const conn = await mongoose.connect(process.env.MONGO_URI);
+  console.log(`✅  MongoDB: ${conn.connection.host}`);
+};
+
+module.exports = connectDB;
+<<<END>>>
+<<<FILE backend/controllers/admin.controller.js>>>
+const Order   = require("../models/Order.model");
+const Product = require("../models/Product.model");
+const User    = require("../models/User.model");
+
+// GET /api/admin/dashboard?range=7|30|90
+exports.getDashboard = async (req, res, next) => {
+  try {
+    const days  = parseInt(req.query.range) || 30;
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+    // --- Revenue & orders summary ---
+    const [summary] = await Order.aggregate([
+      { $match: { createdAt: { $gte: since }, isDeleted: false, status: { $ne: "cancelled" } } },
+      { $group: {
+          _id: null,
+          totalRevenue: { $sum: "$totalAmount" },
+          totalOrders:  { $sum: 1 },
+          avgOrderValue:{ $avg: "$totalAmount" },
+      }},
+    ]);
+
+    // --- Daily revenue for graph ---
+    const dailyRevenue = await Order.aggregate([
+      { $match: { createdAt: { $gte: since }, isDeleted: false, status: { $ne: "cancelled" } } },
+      { $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          revenue: { $sum: "$totalAmount" },
+          orders:  { $sum: 1 },
+      }},
+      { $sort: { _id: 1 } },
+    ]);
+
+    // --- Top products ---
+    const topProducts = await Product.find()
+      .select("name totalSold price images")
+      .sort("-totalSold")
+      .limit(5);
+
+    // --- Category breakdown ---
+    const categoryBreakdown = await Order.aggregate([
+      { $match: { createdAt: { $gte: since }, status: { $ne: "cancelled" } } },
+      { $unwind: "$items" },
+      { $lookup: { from: "products", localField: "items.product", foreignField: "_id", as: "prod" } },
+      { $unwind: "$prod" },
+      { $group: { _id: "$prod.category", revenue: { $sum: { $multiply: ["$items.price", "$items.quantity"] } }, count: { $sum: "$items.quantity" } } },
+      { $sort: { revenue: -1 } },
+    ]);
+
+    // --- Recent orders ---
+    const recentOrders = await Order.find({ isDeleted: false })
+      .sort("-createdAt").limit(10)
+      .populate("user", "name email");
+
+    // --- Pending / to-ship counts ---
+    const [statusCounts] = await Order.aggregate([
+      { $match: { isDeleted: false } },
+      { $group: {
+          _id: null,
+          pending:    { $sum: { $cond: [{ $eq: ["$status","pending"]   }, 1, 0] } },
+          confirmed:  { $sum: { $cond: [{ $eq: ["$status","confirmed"] }, 1, 0] } },
+          shipped:    { $sum: { $cond: [{ $eq: ["$status","shipped"]   }, 1, 0] } },
+          delivered:  { $sum: { $cond: [{ $eq: ["$status","delivered"] }, 1, 0] } },
+          cancelled:  { $sum: { $cond: [{ $eq: ["$status","cancelled"] }, 1, 0] } },
+      }},
+    ]);
+
+    const totalUsers    = await User.countDocuments({ role: "user" });
+    const totalProducts = await Product.countDocuments({ isPublished: true });
+
+    res.json({
+      success: true,
+      data: {
+        summary:  summary || { totalRevenue: 0, totalOrders: 0, avgOrderValue: 0 },
+        dailyRevenue,
+        topProducts,
+        categoryBreakdown,
+        recentOrders,
+        statusCounts: statusCounts || {},
+        totalUsers,
+        totalProducts,
+      },
+    });
+  } catch (err) { next(err); }
+};
+
+// GET /api/admin/orders  — all orders with filters
+exports.getAllOrders = async (req, res, next) => {
+  try {
+    const { status, page = 1, limit = 20, search } = req.query;
+    const filter = { isDeleted: false };
+    if (status) filter.status = status;
+    if (search) filter.orderId = { $regex: search, $options: "i" };
+
+    const total  = await Order.countDocuments(filter);
+    const orders = await Order.find(filter)
+      .sort("-createdAt")
+      .skip((page - 1) * +limit).limit(+limit)
+      .populate("user", "name email phone");
+
+    res.json({ success: true, total, orders });
+  } catch (err) { next(err); }
+};
+<<<END>>>
+<<<FILE backend/controllers/auth.controller.js>>>
+const User      = require("../models/User.model");
+const { sendToken } = require("../utils/jwt");
+
+// POST /api/auth/register
+exports.register = async (req, res, next) => {
+  try {
+    const { name, email, password, phone } = req.body;
+    const existing = await User.findOne({ email });
+    if (existing) return res.status(400).json({ success: false, message: "Email already in use." });
+    const user = await User.create({ name, email, password, phone });
+    sendToken(user, 201, res);
+  } catch (err) { next(err); }
+};
+
+// POST /api/auth/login
+exports.login = async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password)
+      return res.status(400).json({ success: false, message: "Email and password required." });
+    const user = await User.findOne({ email }).select("+password");
+    if (!user || !(await user.matchPassword(password)))
+      return res.status(401).json({ success: false, message: "Invalid email or password." });
+    if (!user.isActive)
+      return res.status(403).json({ success: false, message: "Account is deactivated." });
+    sendToken(user, 200, res);
+  } catch (err) { next(err); }
+};
+
+// GET /api/auth/me  (protected)
+exports.getMe = async (req, res) => {
+  res.json({ success: true, user: req.user });
+};
+<<<END>>>
+<<<FILE backend/controllers/order.controller.js>>>
+const Order   = require("../models/Order.model");
+const Product = require("../models/Product.model");
+const { sendOrderConfirmEmail, sendStatusUpdateEmail } = require("../utils/email");
+
+// POST /api/orders  — place order (user or guest)
+exports.placeOrder = async (req, res, next) => {
+  try {
+    const { items, shippingAddress, payment, guestInfo } = req.body;
+
+    // Reject empty carts and bad quantities (a negative quantity would lower the total and add stock)
+    if (!Array.isArray(items) || items.length === 0)
+      return res.status(400).json({ success: false, message: "Your cart is empty" });
+    if (!payment?.method)
+      return res.status(400).json({ success: false, message: "Payment method is required" });
+    for (const item of items) {
+      if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)
+        return res.status(400).json({ success: false, message: "Quantity must be a whole number from 1 to 20" });
+    }
+
+    // Validate stock & lock price from DB (never trust client price)
+    let subtotal = 0;
+    const validatedItems = [];
+
+    for (const item of items) {
+      const product = await Product.findById(item.product);
+      if (!product) return res.status(404).json({ success: false, message: `Product not found: ${item.product}` });
+
+      const variant = product.variants.find((v) => v.size === item.size);
+      if (variant && variant.stock < item.quantity)
+        return res.status(400).json({ success: false, message: `Insufficient stock for ${product.name} (${item.size})` });
+
+      // Deduct stock
+      if (variant) variant.stock -= item.quantity;
+      product.totalSold += item.quantity;
+      await product.save();
+
+      const linePrice = product.price;
+      subtotal += linePrice * item.quantity;
+
+      validatedItems.push({
+        product:  product._id,
+        name:     product.name,
+        image:    product.images?.[0]?.url || "",
+        price:    linePrice,
+        size:     item.size,
+        color:    item.color,
+        quantity: item.quantity,
+      });
+    }
+
+    const deliveryCharge = subtotal >= 1500 ? 0 : 120;
+    const totalAmount    = subtotal + deliveryCharge;
+
+    const orderData = {
+      items: validatedItems,
+      shippingAddress,
+      payment: { method: payment.method, transactionId: payment.transactionId },
+      subtotal,
+      deliveryCharge,
+      totalAmount,
+      statusHistory: [{ status: "pending", note: "Order placed" }],
+    };
+
+    if (req.user)    orderData.user      = req.user._id;
+    else             orderData.guestInfo = guestInfo;
+
+    const order = await Order.create(orderData);
+
+    // Send confirmation email (async — don't block response)
+    const emailTo = req.user?.email || guestInfo?.email;
+    const emailName = req.user?.name || guestInfo?.name;
+    if (emailTo) {
+      sendOrderConfirmEmail({
+        to: emailTo, name: emailName,
+        orderId: order.orderId, items: validatedItems,
+        total: totalAmount, paymentMethod: payment.method,
+      }).catch(console.error);
+    }
+
+    res.status(201).json({ success: true, order });
+  } catch (err) { next(err); }
+};
+
+// GET /api/orders/my  (protected user — own orders)
+exports.getMyOrders = async (req, res, next) => {
+  try {
+    const orders = await Order.find({ user: req.user._id, isDeleted: false })
+      .sort("-createdAt")
+      .populate("items.product", "name images");
+    res.json({ success: true, orders });
+  } catch (err) { next(err); }
+};
+
+// GET /api/orders/:id  (protected — own order or admin)
+exports.getOrder = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id).populate("items.product", "name images");
+    if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+
+    const isOwner = order.user?.toString() === req.user?._id?.toString();
+    if (!isOwner && req.user?.role !== "admin")
+      return res.status(403).json({ success: false, message: "Access denied." });
+
+    res.json({ success: true, order });
+  } catch (err) { next(err); }
+};
+
+// PATCH /api/orders/:id/status  (admin)
+exports.updateOrderStatus = async (req, res, next) => {
+  try {
+    const { status, note, trackingId, courier } = req.body;
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+
+    order.status = status;
+    if (trackingId) order.trackingId = trackingId;
+    if (courier)    order.courier    = courier;
+    order.statusHistory.push({ status, note: note || "" });
+
+    // Mark payment as paid on delivery confirmation
+    if (status === "delivered" && order.payment.method === "cod") {
+      order.payment.status = "paid";
+      order.payment.paidAt = new Date();
+    }
+
+    await order.save();
+
+    // Email notification
+    const emailTo = (await require("../models/User.model").findById(order.user))?.email || order.guestInfo?.email;
+    const emailName = order.shippingAddress.fullName;
+    if (emailTo && ["confirmed","shipped","delivered","cancelled"].includes(status)) {
+      sendStatusUpdateEmail({ to: emailTo, name: emailName, orderId: order.orderId, status, trackingId })
+        .catch(console.error);
+    }
+
+    res.json({ success: true, order });
+  } catch (err) { next(err); }
+};
+
+// PATCH /api/orders/:id/cancel  (user can cancel if still pending)
+exports.cancelOrder = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+    if (order.user?.toString() !== req.user._id.toString())
+      return res.status(403).json({ success: false, message: "Not your order." });
+    if (!["pending", "confirmed"].includes(order.status))
+      return res.status(400).json({ success: false, message: "Order cannot be cancelled at this stage." });
+
+    order.status       = "cancelled";
+    order.cancelReason = req.body.reason || "Cancelled by customer";
+    order.statusHistory.push({ status: "cancelled", note: order.cancelReason });
+    await order.save();
+
+    res.json({ success: true, message: "Order cancelled." });
+  } catch (err) { next(err); }
+};
+<<<END>>>
+<<<FILE backend/controllers/product.controller.js>>>
+const Product   = require("../models/Product.model");
+const { cloudinary } = require("../config/cloudinary");
+
+// GET /api/products — list with filter, search, sort, pagination
+exports.getProducts = async (req, res, next) => {
+  try {
+    const {
+      search, category, minPrice, maxPrice,
+      inStock, sort = "-createdAt",
+      page = 1, limit = 12,
+    } = req.query;
+
+    const filter = { isPublished: true };
+
+    // Full-text search via MongoDB Atlas Search
+    if (search) {
+      const results = await Product.aggregate([
+        { $search: { index: "product_search", text: { query: search, path: ["name", "description", "tags"], fuzzy: {} } } },
+        { $match: filter },
+        { $skip: (page - 1) * +limit },
+        { $limit: +limit },
+        { $project: { costPrice: 0 } },
+      ]);
+      return res.json({ success: true, products: results });
+    }
+
+    if (category)  filter.category = category;
+    if (minPrice || maxPrice) {
+      filter.price = {};
+      if (minPrice) filter.price.$gte = +minPrice;
+      if (maxPrice) filter.price.$lte = +maxPrice;
+    }
+    if (inStock === "true") filter["variants.stock"] = { $gt: 0 };
+
+    const total    = await Product.countDocuments(filter);
+    const products = await Product.find(filter)
+      .select("-costPrice")
+      .sort(sort)
+      .skip((page - 1) * +limit)
+      .limit(+limit);
+
+    res.json({
+      success: true,
+      total,
+      page: +page,
+      pages: Math.ceil(total / +limit),
+      products,
+    });
+  } catch (err) { next(err); }
+};
+
+// GET /api/products/:slug
+exports.getProduct = async (req, res, next) => {
+  try {
+    const product = await Product.findOne({ slug: req.params.slug, isPublished: true })
+      .select("-costPrice")
+      .populate("reviews.user", "name");
+
+    if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+
+    // Similar products: same tags, exclude current
+    const similar = await Product.find({
+      _id: { $ne: product._id },
+      tags: { $in: product.tags },
+      isPublished: true,
+    }).select("name slug price comparePrice images averageRating").limit(4);
+
+    res.json({ success: true, product, similar });
+  } catch (err) { next(err); }
+};
+
+// POST /api/products  (admin)
+exports.createProduct = async (req, res, next) => {
+  try {
+    const data = { ...req.body };
+
+    // Images uploaded via Multer + Cloudinary
+    if (req.files?.length) {
+      data.images = req.files.map((f, i) => ({
+        url:      f.path,
+        publicId: f.filename,
+        isDefault: i === 0,
+      }));
+    }
+
+    // Parse JSON strings from multipart form
+    if (typeof data.variants === "string") data.variants = JSON.parse(data.variants);
+    if (typeof data.tags     === "string") data.tags     = JSON.parse(data.tags);
+
+    const product = await Product.create(data);
+    res.status(201).json({ success: true, product });
+  } catch (err) { next(err); }
+};
+
+// PATCH /api/products/:id  (admin)
+exports.updateProduct = async (req, res, next) => {
+  try {
+    const product = await Product.findByIdAndUpdate(req.params.id, req.body, {
+      new: true, runValidators: true,
+    });
+    if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+    res.json({ success: true, product });
+  } catch (err) { next(err); }
+};
+
+// DELETE /api/products/:id  (admin)
+exports.deleteProduct = async (req, res, next) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+
+    // Delete images from Cloudinary
+    for (const img of product.images) {
+      if (img.publicId) await cloudinary.uploader.destroy(img.publicId);
+    }
+    await product.deleteOne();
+    res.json({ success: true, message: "Product deleted." });
+  } catch (err) { next(err); }
+};
+
+// POST /api/products/:id/reviews  (protected user)
+exports.addReview = async (req, res, next) => {
+  try {
+    const { rating, comment } = req.body;
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+
+    const alreadyReviewed = product.reviews.find(
+      (r) => r.user.toString() === req.user._id.toString()
+    );
+    if (alreadyReviewed)
+      return res.status(400).json({ success: false, message: "You have already reviewed this product." });
+
+    product.reviews.push({ user: req.user._id, name: req.user.name, rating: +rating, comment });
+    await product.save();
+    res.status(201).json({ success: true, message: "Review added." });
+  } catch (err) { next(err); }
+};
+<<<END>>>
+<<<FILE backend/middleware/auth.middleware.js>>>
+const jwt  = require("jsonwebtoken");
+const User = require("../models/User.model");
+
+// Verify JWT — attaches req.user
+exports.protect = async (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.startsWith("Bearer ")
+      ? req.headers.authorization.split(" ")[1]
+      : null;
+
+    if (!token) return res.status(401).json({ success: false, message: "Not authenticated. Please log in." });
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user    = await User.findById(decoded.id).select("-password");
+
+    if (!user || !user.isActive) {
+      return res.status(401).json({ success: false, message: "User not found or deactivated." });
+    }
+
+    req.user = user;
+    next();
+  } catch {
+    res.status(401).json({ success: false, message: "Invalid or expired token." });
+  }
+};
+
+// Admin only — run after protect
+exports.adminOnly = (req, res, next) => {
+  if (req.user?.role !== "admin") {
+    return res.status(403).json({ success: false, message: "Admin access required." });
+  }
+  next();
+};
+<<<END>>>
+<<<FILE backend/models/Order.model.js>>>
+const mongoose = require("mongoose");
+
+const orderSchema = new mongoose.Schema(
+  {
+    orderId: { type: String, unique: true }, // e.g. NHD-2025-08741
+
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, // null = guest order
+    guestInfo: {
+      name:  String,
+      email: String,
+      phone: String,
+    },
+
+    items: [
+      {
+        product:   { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+        name:      { type: String, required: true },
+        image:     { type: String },
+        price:     { type: Number, required: true },
+        size:      { type: String },
+        color:     { type: String },
+        quantity:  { type: Number, required: true, min: 1 },
+      },
+    ],
+
+    shippingAddress: {
+      fullName: { type: String, required: true },
+      phone:    { type: String, required: true },
+      address:  { type: String, required: true },
+      district: { type: String, required: true },
+      note:     { type: String },
+    },
+
+    payment: {
+      method:        { type: String, enum: ["cod", "bkash", "nagad", "sslcommerz", "card"], required: true },
+      status:        { type: String, enum: ["pending", "paid", "failed", "refunded"], default: "pending" },
+      transactionId: { type: String },   // bKash/Nagad TXN ID
+      paidAt:        { type: Date },
+    },
+
+    // Pricing breakdown
+    subtotal:      { type: Number, required: true },
+    deliveryCharge: { type: Number, default: 0 },
+    discount:      { type: Number, default: 0 },
+    totalAmount:   { type: Number, required: true },
+
+    // Order lifecycle
+    status: {
+      type: String,
+      enum: ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled", "returned"],
+      default: "pending",
+    },
+
+    trackingId:   { type: String },  // Steadfast / Pathao tracking ID
+    courier:      { type: String },  // e.g. "steadfast", "pathao"
+
+    statusHistory: [
+      {
+        status:    String,
+        note:      String,
+        updatedAt: { type: Date, default: Date.now },
+      },
+    ],
+
+    cancelReason: { type: String },
+    isDeleted:    { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+// Auto-generate Order ID: NHD-2025-XXXXX
+orderSchema.pre("save", async function (next) {
+  if (!this.orderId) {
+    const year  = new Date().getFullYear();
+    const count = await mongoose.model("Order").countDocuments();
+    this.orderId = `NHD-${year}-${String(count + 1).padStart(5, "0")}`;
+  }
+  next();
+});
+
+module.exports = mongoose.model("Order", orderSchema);
+<<<END>>>
+<<<FILE backend/models/Product.model.js>>>
+const mongoose = require("mongoose");
+
+const reviewSchema = new mongoose.Schema(
+  {
+    user:    { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    name:    { type: String, required: true },
+    rating:  { type: Number, required: true, min: 1, max: 5 },
+    comment: { type: String, required: true },
+  },
+  { timestamps: true }
+);
+
+const productSchema = new mongoose.Schema(
+  {
+    name:        { type: String, required: [true, "Product name required"], trim: true },
+    slug:        { type: String, unique: true, lowercase: true },
+    description: { type: String, required: true },
+    brand:       { type: String, required: true },
+
+    category:    {
+      type: String,
+      required: true,
+      enum: ["Women", "Men", "Kids", "Ethnic", "Accessories"],
+    },
+
+    tags: [String],   // e.g. ["eid", "silk", "saree"] — used for recommendations
+
+    images: [
+      {
+        url:       { type: String, required: true },  // Cloudinary URL
+        publicId:  { type: String },                  // For deletion
+        isDefault: { type: Boolean, default: false },
+      },
+    ],
+
+    // Variants: each size has its own stock count
+    variants: [
+      {
+        size:     { type: String, required: true },   // XS S M L XL XXL / FREE
+        color:    { type: String },
+        stock:    { type: Number, default: 0, min: 0 },
+        sku:      { type: String },
+      },
+    ],
+
+    price:        { type: Number, required: true, min: 0 },
+    comparePrice: { type: Number },               // Original/MRP price (for discount %)
+    costPrice:    { type: Number, select: false }, // Hidden from public API
+
+    isPublished:  { type: Boolean, default: true },
+    isFeatured:   { type: Boolean, default: false },
+
+    reviews:       [reviewSchema],
+    numReviews:    { type: Number, default: 0 },
+    averageRating: { type: Number, default: 0 },
+
+    totalSold:     { type: Number, default: 0 },   // For top-selling sorting
+  },
+  {
+    timestamps: true,
+    toJSON: { virtuals: true },
+  }
+);
+
+// Virtual: total stock across all variants
+productSchema.virtual("totalStock").get(function () {
+  return this.variants.reduce((sum, v) => sum + v.stock, 0);
+});
+
+// Auto-generate slug from name
+productSchema.pre("save", function (next) {
+  if (this.isModified("name")) {
+    this.slug = this.name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+  }
+  // Recalculate average rating
+  if (this.reviews.length > 0) {
+    this.averageRating = this.reviews.reduce((s, r) => s + r.rating, 0) / this.reviews.length;
+    this.numReviews = this.reviews.length;
+  }
+  next();
+});
+
+// Atlas Search index is defined separately in MongoDB Atlas UI
+// Index name: "product_search"  Fields: name (text), description (text), tags (text)
+
+module.exports = mongoose.model("Product", productSchema);
+<<<END>>>
+<<<FILE backend/models/User.model.js>>>
+const mongoose = require("mongoose");
+const bcrypt   = require("bcryptjs");
+const validator = require("validator");
+
+const userSchema = new mongoose.Schema(
+  {
+    name:     { type: String, required: [true, "Name is required"], trim: true },
+    email:    {
+      type: String, required: [true, "Email is required"],
+      unique: true, lowercase: true,
+      validate: [validator.isEmail, "Invalid email address"],
+    },
+    password: { type: String, minlength: 6, select: false },
+    phone:    { type: String, trim: true },
+    role:     { type: String, enum: ["user", "admin"], default: "user" },
+    googleId: { type: String },                   // for Google OAuth
+
+    addresses: [
+      {
+        label:    { type: String, default: "Home" },  // Home / Office
+        fullName: String,
+        phone:    String,
+        address:  String,
+        district: String,
+        isDefault: { type: Boolean, default: false },
+      },
+    ],
+
+    wishlist: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
+
+    isVerified: { type: Boolean, default: false },
+    isActive:   { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+// Hash password before saving
+userSchema.pre("save", async function (next) {
+  if (!this.isModified("password") || !this.password) return next();
+  this.password = await bcrypt.hash(this.password, 12);
+  next();
+});
+
+// Compare entered password with hashed
+userSchema.methods.matchPassword = async function (entered) {
+  return bcrypt.compare(entered, this.password);
+};
+
+module.exports = mongoose.model("User", userSchema);
+<<<END>>>
+<<<FILE backend/package.json>>>
+{
+  "name": "naheed-backend",
+  "version": "1.0.0",
+  "description": "Naheed Fashion Store — REST API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^1.41.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "express": "^4.18.2",
+    "express-rate-limit": "^7.1.5",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.0.3",
+    "multer": "^1.4.5-lts.1",
+    "multer-storage-cloudinary": "^4.0.0",
+    "resend": "^2.0.0",
+    "validator": "^13.11.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  }
+}
+<<<END>>>
+<<<FILE backend/routes/admin.routes.js>>>
+const router = require("express").Router();
+const ctrl   = require("../controllers/admin.controller");
+const { protect, adminOnly } = require("../middleware/auth.middleware");
+const User    = require("../models/User.model");
+
+router.use(protect, adminOnly);    // all admin routes require admin token
+
+router.get("/dashboard", ctrl.getDashboard);
+router.get("/orders",    ctrl.getAllOrders);
+
+// User management
+router.get("/users", async (req, res, next) => {
+  try {
+    const users = await User.find().sort("-createdAt").select("-password");
+    res.json({ success: true, users });
+  } catch (err) { next(err); }
+});
+
+router.patch("/users/:id/toggle", async (req, res, next) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ success: false, message: "User not found." });
+    user.isActive = !user.isActive;
+    await user.save();
+    res.json({ success: true, user });
+  } catch (err) { next(err); }
+});
+
+module.exports = router;
+<<<END>>>
+<<<FILE backend/routes/auth.routes.js>>>
+const router = require("express").Router();
+const ctrl   = require("../controllers/auth.controller");
+const { protect } = require("../middleware/auth.middleware");
+
+router.post("/register", ctrl.register);
+router.post("/login",    ctrl.login);
+router.get("/me",        protect, ctrl.getMe);
+
+module.exports = router;
+<<<END>>>
+<<<FILE backend/routes/order.routes.js>>>
+const router = require("express").Router();
+const ctrl   = require("../controllers/order.controller");
+const { protect, adminOnly } = require("../middleware/auth.middleware");
+
+router.post("/",           ctrl.placeOrder);          // guest or user
+router.get("/my",          protect, ctrl.getMyOrders);
+router.get("/:id",         protect, ctrl.getOrder);
+router.patch("/:id/cancel", protect, ctrl.cancelOrder);
+router.patch("/:id/status", protect, adminOnly, ctrl.updateOrderStatus);
+
+module.exports = router;
+<<<END>>>
+<<<FILE backend/routes/product.routes.js>>>
+const router = require("express").Router();
+const ctrl   = require("../controllers/product.controller");
+const { protect, adminOnly } = require("../middleware/auth.middleware");
+const { uploadProduct } = require("../config/cloudinary");
+
+// Public
+router.get("/",     ctrl.getProducts);
+router.get("/:slug", ctrl.getProduct);
+
+// Protected user
+router.post("/:id/reviews", protect, ctrl.addReview);
+
+// Admin
+router.post("/",    protect, adminOnly, uploadProduct.array("images", 5), ctrl.createProduct);
+router.patch("/:id", protect, adminOnly, ctrl.updateProduct);
+router.delete("/:id", protect, adminOnly, ctrl.deleteProduct);
+
+module.exports = router;
+<<<END>>>
+<<<FILE backend/routes/user.routes.js>>>
+const router = require("express").Router();
+const User   = require("../models/User.model");
+const { protect } = require("../middleware/auth.middleware");
+
+// Update profile
+router.patch("/profile", protect, async (req, res, next) => {
+  try {
+    const { name, phone, addresses } = req.body;
+    const user = await User.findByIdAndUpdate(
+      req.user._id, { name, phone, addresses }, { new: true, runValidators: true }
+    );
+    res.json({ success: true, user });
+  } catch (err) { next(err); }
+});
+
+// Wishlist toggle
+router.post("/wishlist/:productId", protect, async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user._id);
+    const pid  = req.params.productId;
+    const idx  = user.wishlist.indexOf(pid);
+    if (idx > -1) user.wishlist.splice(idx, 1);
+    else          user.wishlist.push(pid);
+    await user.save();
+    res.json({ success: true, wishlist: user.wishlist });
+  } catch (err) { next(err); }
+});
+
+// Get wishlist
+router.get("/wishlist", protect, async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user._id).populate("wishlist", "name slug price comparePrice images");
+    res.json({ success: true, wishlist: user.wishlist });
+  } catch (err) { next(err); }
+});
+
+module.exports = router;
+<<<END>>>
+<<<FILE backend/server.js>>>
+const express = require("express");
+const mongoose = require("mongoose");
+const cors = require("cors");
+const rateLimit = require("express-rate-limit");
+require("dotenv").config();
+
+const app = express();
+
+app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+app.use("/api", rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100,
+  message: { success: false, message: "Too many requests. Please try again later." },
+}));
+
+app.use("/api/auth",     require("./routes/auth.routes"));
+app.use("/api/products", require("./routes/product.routes"));
+app.use("/api/orders",   require("./routes/order.routes"));
+app.use("/api/users",    require("./routes/user.routes"));
+app.use("/api/admin",    require("./routes/admin.routes"));
+
+app.get("/", (req, res) =>
+  res.json({ success: true, message: "Naheed API is running 🟢", version: "1.0.0" })
+);
+
+app.use((err, req, res, next) => {
+  console.error(err.stack);
+  res.status(err.statusCode || 500).json({
+    success: false,
+    message: err.message || "Internal Server Error",
+  });
+});
+
+mongoose.connect(process.env.MONGO_URI)
+  .then(() => {
+    console.log("✅  MongoDB connected");
+    app.listen(process.env.PORT || 5000, () =>
+      console.log(`🚀  Server running on port ${process.env.PORT || 5000}`)
+    );
+  })
+  .catch((err) => {
+    console.error("❌  MongoDB connection failed:", err.message);
+    process.exit(1);
+  });
+<<<END>>>
+<<<FILE backend/utils/email.js>>>
+const { Resend } = require("resend");
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+const sendOrderConfirmEmail = async ({ to, name, orderId, items, total, paymentMethod }) => {
+  const itemRows = items.map(i =>
+    `<tr>
+      <td style="padding:8px 0;border-bottom:1px solid #f0f0f0">${i.name} (${i.size || ""})</td>
+      <td style="padding:8px 0;border-bottom:1px solid #f0f0f0;text-align:center">${i.quantity}</td>
+      <td style="padding:8px 0;border-bottom:1px solid #f0f0f0;text-align:right">৳${i.price * i.quantity}</td>
+    </tr>`
+  ).join("");
+
+  await resend.emails.send({
+    from: process.env.EMAIL_FROM,
+    to,
+    subject: `Order Confirmed — ${orderId} | Naheed`,
+    html: `
+      <div style="font-family:sans-serif;max-width:600px;margin:auto;padding:24px">
+        <h2 style="font-family:Georgia,serif;color:#1a1a1a">Hi ${name}, your order is confirmed! 🎉</h2>
+        <p style="color:#666">Order ID: <strong style="color:#c4894a">${orderId}</strong></p>
+        <table style="width:100%;border-collapse:collapse;margin:16px 0">
+          <thead><tr style="font-size:12px;color:#999;text-transform:uppercase">
+            <th style="text-align:left;padding-bottom:8px">Item</th>
+            <th style="text-align:center;padding-bottom:8px">Qty</th>
+            <th style="text-align:right;padding-bottom:8px">Price</th>
+          </tr></thead>
+          <tbody>${itemRows}</tbody>
+        </table>
+        <p style="text-align:right;font-weight:bold;font-size:16px">Total: ৳${total}</p>
+        <p style="color:#666;font-size:14px">Payment: <strong>${paymentMethod.toUpperCase()}</strong></p>
+        <p style="color:#666;font-size:14px">Estimated delivery: <strong>2–3 business days</strong></p>
+        <hr style="border:none;border-top:1px solid #f0f0f0;margin:24px 0"/>
+        <p style="color:#999;font-size:12px">Questions? WhatsApp us or reply to this email.</p>
+      </div>
+    `,
+  });
+};
+
+const sendStatusUpdateEmail = async ({ to, name, orderId, status, trackingId }) => {
+  const messages = {
+    confirmed:  "Your order has been confirmed and is being prepared.",
+    shipped:    `Your order is on the way! Tracking ID: <strong>${trackingId}</strong>`,
+    delivered:  "Your order has been delivered. Enjoy your purchase! ❤️",
+    cancelled:  "Your order has been cancelled. Refund (if any) will be processed within 3 days.",
+  };
+
+  await resend.emails.send({
+    from: process.env.EMAIL_FROM,
+    to,
+    subject: `Order ${status.charAt(0).toUpperCase() + status.slice(1)} — ${orderId} | Naheed`,
+    html: `
+      <div style="font-family:sans-serif;max-width:600px;margin:auto;padding:24px">
+        <h2 style="font-family:Georgia,serif">Hi ${name}!</h2>
+        <p style="color:#555;font-size:15px">${messages[status] || `Your order status: <strong>${status}</strong>`}</p>
+        <p style="color:#999;font-size:13px">Order ID: ${orderId}</p>
+      </div>
+    `,
+  });
+};
+
+module.exports = { sendOrderConfirmEmail, sendStatusUpdateEmail };
+<<<END>>>
+<<<FILE backend/utils/jwt.js>>>
+const jwt = require("jsonwebtoken");
+
+const signToken = (id) =>
+  jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || "7d" });
+
+const sendToken = (user, statusCode, res) => {
+  const token = signToken(user._id);
+  user.password = undefined; // never send password
+  res.status(statusCode).json({ success: true, token, user });
+};
+
+module.exports = { signToken, sendToken };
+<<<END>>>
+<<<FILE frontend/.env.local.example>>>
+# Backend API
+NEXT_PUBLIC_API_URL=http://localhost:5000/api
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+
+# NextAuth
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=your_nextauth_secret_here
+
+# Google OAuth (optional)
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+<<<END>>>
+<<<FILE frontend/.gitignore>>>
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env*.local
+*.log
+next-env.d.ts
+*.tsbuildinfo
+public/sitemap*.xml
+public/robots.txt
+<<<END>>>
